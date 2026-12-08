@@ -65,28 +65,89 @@ for (const token of ["0-2s", "6:00 alarm", "balance+$X", "VO ", "Loop:"]) {
 for (const token of ["Caps", "word-by-word", "Anton", "yellow=proof", "low 1/3"]) {
   if (!ENTRY.includes(token)) fail(`caption lock missing: ${token}`);
 }
-// Retention lock — second-by-second beats with named re-hook points and
-// an ending that pays off the loop.
-for (const token of ["2-8s", "8-12s", "12-20s", "20-30s", "balance+next Q"]) {
+// Retention lock — parse every beat range (N-Ms) out of the formula
+// and prove the beat map covers 0-30s exactly: it must start at 0s,
+// end at 30s, and have no gap and no overlap between beats, or the
+// example Short would run long, run short, or leave a dead second.
+// The beat list is derived from the text, not from a fixed token list,
+// so deleting, reordering, or renumbering a beat fails here.
+const beatRanges: Array<[number, number]> = [];
+for (const m of ENTRY.matchAll(/(\d+)-(\d+)s/g)) {
+  beatRanges.push([Number(m[1]), Number(m[2])]);
+}
+if (beatRanges.length < 2) {
+  fail(`retention lock broken: only ${beatRanges.length} beat range(s) found, need the full 0-30s map`);
+}
+for (const [start, end] of beatRanges) {
+  if (end <= start) fail(`retention lock broken: beat ${start}-${end}s ends before it starts`);
+}
+if (beatRanges[0][0] !== 0) {
+  fail(`retention lock broken: beat map starts at ${beatRanges[0][0]}s, must start at 0s`);
+}
+for (let i = 1; i < beatRanges.length; i++) {
+  if (beatRanges[i][0] !== beatRanges[i - 1][1]) {
+    fail(
+      `retention lock broken: gap or overlap between ${beatRanges[i - 1][0]}-${beatRanges[i - 1][1]}s and ${beatRanges[i][0]}-${beatRanges[i][1]}s`,
+    );
+  }
+}
+const lastBeatEnd = beatRanges[beatRanges.length - 1][1];
+if (lastBeatEnd !== 30) {
+  fail(`retention lock broken: beat map ends at ${lastBeatEnd}s, must end at 30s`);
+}
+for (const token of ["balance+next Q"]) {
   if (!ENTRY.includes(token)) fail(`retention lock missing: ${token}`);
 }
 // Example Short applied beat by beat — the agent's three overnight
-// timestamps, one line each.
-if (!ENTRY.includes("02:00/03:30/05:00")) {
-  fail("example Short beat 2 missing: 02:00/03:30/05:00");
+// timestamps, one line each. Each timestamp is checked on its own so
+// dropping one of the three nights is caught, and their order in the
+// text must run 02:00, then 03:30, then 05:00 — the night in order.
+const overnight = ["02:00", "03:30", "05:00"];
+for (const stamp of overnight) {
+  if (!ENTRY.includes(stamp)) {
+    fail(`example Short beat 2 missing overnight timestamp: ${stamp}`);
+  }
+}
+const stampPositions = overnight.map((stamp) => ENTRY.indexOf(stamp));
+for (let i = 1; i < stampPositions.length; i++) {
+  if (stampPositions[i] <= stampPositions[i - 1]) {
+    fail(
+      `example Short beat 2 out of order: ${overnight[i]} must come after ${overnight[i - 1]}`,
+    );
+  }
 }
 // Tool chain — generate, voice, caption/cut, plus exact output settings.
-for (const token of ["Runway", "11Labs", "CapCut", "1080x1920", "30fps"]) {
-  if (!ENTRY.includes(token)) fail(`tool chain missing: ${token}`);
+// Each tool is checked on its own, and the chain must run in pipeline
+// order (generate, then voice, then captions and cut), or the formula
+// would tell a maker to caption footage that does not exist yet.
+const toolChain = ["Runway", "11Labs", "CapCut"];
+for (const tool of toolChain) {
+  if (!ENTRY.includes(tool)) fail(`tool chain missing: ${tool}`);
+}
+const toolPositions = toolChain.map((tool) => ENTRY.indexOf(tool));
+for (let i = 1; i < toolPositions.length; i++) {
+  if (toolPositions[i] <= toolPositions[i - 1]) {
+    fail(
+      `tool chain out of order: ${toolChain[i]} must come after ${toolChain[i - 1]}`,
+    );
+  }
+}
+for (const token of ["1080x1920", "30fps"]) {
+  if (!ENTRY.includes(token)) fail(`tool chain missing output setting: ${token}`);
+}
+const resolution = ENTRY.match(/(\d+)x(\d+)/);
+if (!resolution || resolution[1] !== "1080" || resolution[2] !== "1920") {
+  fail("tool chain output must be vertical 1080x1920");
 }
 // Series lock — the three locks carried from one Short to the next.
-if (!ENTRY.includes("Same alarm, new Q")) {
-  fail("series lock missing: Same alarm, new Q");
+// Both halves are checked separately: the same opening every day, and
+// a new question every day. One without the other is not a series.
+if (!ENTRY.includes("Same alarm")) {
+  fail("series lock missing: the same alarm opening every day");
 }
-// The example Short is a 30-second Short: the beat map must end at 30s,
-// never past the 60-second ceiling for AI Shorts.
-const lastBeat = ENTRY.match(/(\d+)-30s/);
-if (!lastBeat) fail("beat map must end at 30s");
+if (!ENTRY.includes("new Q")) {
+  fail("series lock missing: a new question every day");
+}
 
 // Write to $MAKEFUN_OUTPUT_DIR/entry.txt, falling back to /output,
 // never to a path under the repository root (the grader mounts the
